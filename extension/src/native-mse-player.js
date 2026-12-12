@@ -347,7 +347,10 @@
 
   function kbpsAhead(track, from, seconds = 30) {
     let bytes = 0, duration = 0;
-    for (const segment of track?.sidx?.segments || []) {
+    const segments = track?.sidx?.segments;
+    if (!segments?.length) return 0;
+    for (let i = sidxTools.segmentIndexAt(segments, from); i < segments.length; i += 1) {
+      const segment = segments.at(i);
       if (segment.endTime <= from) continue;
       if (segment.startTime >= from + seconds) break;
       bytes += Number(segment.length) || 0;
@@ -357,22 +360,14 @@
   }
 
   function mediaBytesPerSecond(track) {
-    const segment = track?.sidx?.segments?.[track.startupIndex];
+    const segment = track?.sidx?.segments?.at(track.startupIndex);
     if (segment?.durationSeconds > 0 && segment?.length > 0) return segment.length / segment.durationSeconds;
     return Math.max(0, Number(track?.representation?.bandwidth) || 0) / 8;
   }
 
-  // While BTR plays the video, Bilibili's own core keeps timers that read its SourceBuffers,
-  // which detached from their MediaSource when the takeover replaced the element's source.
-  // HDR and 8K sources poll especially often, and every read throws InvalidStateError into
-  // the page's error reporting. While a takeover is active, such a read answers with an
-  // empty range instead; without one the browser behaves as before.
+  // After a takeover, Bilibili keeps polling detached buffers. Answer with empty
+  // ranges even after a hand-back, without changing buffers on other pages.
   let bufferedShimInstalled = false;
-  // Once BTR has taken over a video on this page, Bilibili's core may keep timers that read
-  // SourceBuffers detached from their MediaSource long after (also after a hand-back). Those
-  // reads answer with an empty range instead of throwing; a detached buffer has nothing in it.
-  // The shim is installed with the first takeover: on pages where BTR never plays, the browser
-  // behaves exactly as before and no error is attributed to the extension.
   let takeoverSeen = false;
   const ownSourceBuffers = new WeakSet();
   function installBufferedShim() {
@@ -670,7 +665,7 @@
       ]);
     }
     signal?.throwIfAborted?.();
-    const parsed = sidxTools.parseSidx(indexBytes, ranges.index.start);
+    const parsed = sidxTools.parseSidx(indexBytes, ranges.index.start, true);
     if (!parsed?.segments?.length) throw new Error(`${kind === "video" ? "视频" : "音频"} SIDX 解析失败`);
     return { initialization, sidx: parsed };
   }
@@ -702,13 +697,8 @@
     }
   }
 
-  // Start-up bandwidth budget. Until the first frame only the start's own target is fetched,
-  // over at most BUDGET_CONNECTIONS connections to at most three nodes; from the first frame to
-  // a second after Bilibili's page has hydrated (html[data-btr-hydrated], hydration-signal.js),
-  // ten seconds ahead at most, still over four connections; then the ordinary ladder. Before
-  // this the downloader was the biggest contender for the network while Bilibili's own page
-  // loaded (dozens of requests to a dozen nodes in the first half second, megabytes before
-  // hydration), and Bilibili's API answers took twice as long. A stall lifts the budget at once.
+  // Limit downloads through hydration so the player and page can load together.
+  // A stall lifts the budget at once.
   const BUDGET_CONNECTIONS = 4;
   const BUDGET_START_HOSTS = 3;
   const BUDGET_EARLY_AHEAD_SECONDS = 10;
@@ -794,18 +784,8 @@
     return Promise.race([Promise.allSettled(askSamples()), new Promise((resolve) => setTimeout(resolve, DECODE_READY_MS))]);
   }
 
-  // K1 warm start: the page's own playinfo is in ~1 s before Bilibili's player mounts and the
-  // takeover can begin. Its headers and the first WARM_SECONDS of the streams the player will
-  // pick (the same choice as selectRepresentations makes) go into the page cache by then.
-  // Capped at limitBytes in all (4 MB; 2 MB in a prerendered page), so a wrong guess wastes
-  // little. Returns { video, audio, done }; done resolves with the bytes fetched.
-  // options.confirmed: a promise the media ranges wait for (the bridge's answer: page-hook.js
-  // starts from a mirror of the settings that may be stale); the headers do not wait.
-  // The media ranges run over at most three of the page downloader's four start-up connections
-  // (video two, audio one), so the real start's own requests always find a free one, and a
-  // range the player turns out not
-  // to want (another quality, another audio track, another position) is cancelled as soon as
-  // the player has chosen (releaseWarm), not downloaded to the end ahead of the real start.
+  // Warm the first seconds within limitBytes. Only headers may precede bridge
+  // confirmation. Leave a connection free and cancel unused ranges at takeover.
   const WARM_SECONDS = 2.5;
   const WARM_CONNECTIONS = Object.freeze({ video: 2, audio: 1 });
   // A warm download long enough to say how fast the link is.
@@ -852,10 +832,14 @@
       const spans = headers.map((header) => {
         const segments = header.sidx.segments;
         let at = sidxTools.segmentIndexAt(segments, startTime);
-        const first = segments[at];
+        const first = segments.at(at);
         if (!first) return null;
         let last = first;
-        while (segments[at] && segments[at].startTime < startTime + WARM_SECONDS) last = segments[at++];
+        while (++at < segments.length) {
+          const next = segments.at(at);
+          if (next.startTime >= startTime + WARM_SECONDS) break;
+          last = next;
+        }
         const kept = pageRanges.prefixLength(header.file, first.start, last.end);
         return first.start + kept <= last.end ? { start: first.start + kept, end: last.end, from: first.startTime, to: last.endTime } : null;
       });
@@ -1228,7 +1212,7 @@
     // A segment a removal takes out, even in part, has to be downloaded again.
     function forgetWritten(track, start, end) {
       for (const index of track.written) {
-        const segment = track.sidx.segments[index];
+        const segment = track.sidx.segments.at(index);
         if (segment.startTime < end && segment.endTime > start) track.written.delete(index);
       }
     }
@@ -1239,7 +1223,7 @@
     // AVC at 30 frames a second).
     function alreadyBuffered(track, index) {
       if (!track.written.has(index)) return false;
-      const segment = track.sidx.segments[index];
+      const segment = track.sidx.segments.at(index);
       let ranges;
       try { ranges = track.sourceBuffer.buffered; } catch (_error) { return false; }
       for (let at = 0; at < ranges.length; at += 1) {
@@ -1421,7 +1405,7 @@
         track.followupScheduled = true;
         // Once this track has started, its sliding window already owns the next segment.
         if (track.started) continue;
-        const segment = track.sidx.segments[index];
+        const segment = track.sidx.segments.at(index);
         if (segment) track.prefetches.set(index, segmentDownload(candidate, track, segment, index, {
           priority: 70
         }));
@@ -1470,7 +1454,7 @@
     function reserveBytes(candidate) {
       let bytes = 0;
       for (const track of candidate.tracks) {
-        for (const index of track.prefetches.keys()) bytes += Number(track.sidx.segments[index]?.length) || 0;
+        for (const index of track.prefetches.keys()) bytes += Number(track.sidx.segments.at(index)?.length) || 0;
       }
       return bytes;
     }
@@ -1500,7 +1484,7 @@
       let onTheirWay = 0;
       for (const index of track.prefetches.keys()) if (!track.ready.has(index)) onTheirWay += 1;
       for (let index = track.nextIndex; onTheirWay < fillWindow(track); index += 1) {
-        const segment = track.sidx.segments[index];
+        const segment = track.sidx.segments.at(index);
         if (!segment || segment.startTime - current >= target) break;
         if (track.prefetches.has(index) || track.held?.index === index || alreadyBuffered(track, index)) continue;
         if (reserveBytes(candidate) + (Number(segment.length) || 0) > limit) break;
@@ -1537,7 +1521,7 @@
           let projectedEnd = bufferedEndAt(track.sourceBuffer, current);
           for (let offset = 0; offset < windowSize; offset += 1) {
             const index = track.nextIndex + offset;
-            const segment = track.sidx.segments[index];
+            const segment = track.sidx.segments.at(index);
             if (!segment || projectedEnd - current >= aheadTarget(candidate)) break;
             projectedEnd = segment.endTime;
             if (track.prefetches.has(index) || track.held?.index === index || alreadyBuffered(track, index)) continue;
@@ -1856,7 +1840,7 @@
       if (elementPaused() || video.seeking) return index;
       const rate = Math.max(0.5, Number(video.playbackRate) || 1);
       const future = sidxTools.segmentIndexAt(segments, current + rate * 0.5) + 1;
-      const boundary = segments[future]?.startTime ?? Infinity;
+      const boundary = segments.at(future)?.startTime ?? Infinity;
       const playableEnd = bufferedEndAt(track.sourceBuffer, current);
       return boundary <= playableEnd + 0.05 && boundary - current <= rate * 8 ? future : index;
     }
@@ -1872,7 +1856,7 @@
       const newType = mimeFor(representation, "video");
       while (wanted()) {
         const index = spliceIndex(oldTrack, segments);
-        const segment = segments[index];
+        const segment = segments.at(index);
         const seekAt = seekRequestedAt;
         const first = await downloader.downloadRange(segment, resolver, {
           signal, kind: "video", parallel: true, priority: 95,
@@ -2135,7 +2119,7 @@
         if (target < track.switchStart) {
           // A backward seek can land on frames kept for the handoff. Refill this part
           // with the current rendition too, leaving the audio seek on its usual path.
-          const start = track.sidx.segments[index].startTime;
+          const start = track.sidx.segments.at(index).startTime;
           videoCleanup = removeRange(candidate, track, start, track.switchStart, true);
           track.switchStart = start;
           candidate.qualityBoundary = null;
@@ -2671,7 +2655,7 @@
         // their way and not yet written (see reserveBytes).
         reserve: session?.tracks?.length ? {
           seconds: Math.round([...(session.tracks.find((track) => track.kind === "video")?.ready || [])]
-            .reduce((sum, index) => sum + (Number(session.tracks.find((track) => track.kind === "video").sidx.segments[index]?.durationSeconds) || 0), 0) * 10) / 10,
+            .reduce((sum, index) => sum + (Number(session.tracks.find((track) => track.kind === "video").sidx.segments.at(index)?.durationSeconds) || 0), 0) * 10) / 10,
           bytes: reserveBytes(session),
           limitBytes: reserveLimitBytes()
         } : null,

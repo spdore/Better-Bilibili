@@ -352,6 +352,8 @@ Details are in the [privacy notes](extension/docs/PRIVACY.zh-CN.md) (Chinese).
 
 ## Development
 
+Follow the setup in [AGENTS.md](AGENTS.md), then run `npm run verify` for the full suite. The [feature map](docs/功能地图.md) lists manual checks.
+
 ```
 extension/          the extension itself, loadable as unpacked
   src/              content scripts and background

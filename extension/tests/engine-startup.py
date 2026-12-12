@@ -54,6 +54,11 @@ ENV = r'''
   const bytesOf = {};
   for (const [name, data] of Object.entries(window.__FILES__)) bytesOf[name] = Uint8Array.from(atob(data), c => c.charCodeAt(0));
   const log = window.__NET__ = {requests: [], inflight: 0, maxInflight: 0, maxInflightBeforeFrame: 0, firstFrameAt: null, mountAt: null};
+  window.addEventListener('message', event => {
+    if (event.source === window && event.data?.channel === '__BILI_RANGE_ACCELERATOR_V1__' && event.data.type === 'settings') {
+      log.settingsAfterMount ??= log.mountAt !== null;
+    }
+  });
   window.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     const name = url.pathname.slice(url.pathname.lastIndexOf('/') + 1);
@@ -109,6 +114,7 @@ MOUNT = r'''
     box.append(video, button);
     host.append(box);
     window.__NET__.mountAt = Math.round(performance.now() - window.__T0__);
+    window.__NET__.requestsAtMount = window.__NET__.requests.length;
     const frame = () => {
       if (video.currentTime > 0 && !video.paused && window.__NET__.firstFrameAt === null) { window.__NET__.firstFrameAt = Math.round(performance.now() - window.__T0__); return; }
       video.requestVideoFrameCallback(frame);
@@ -214,15 +220,18 @@ with sync_playwright() as p:
     ok('Bilibili core buffers are locked while BTR plays and given back when the master switch goes off')
   all_errors += errors; context.close()
 
-  # 1b. A late bridge (1 s, after the mount): the mirror can be stale (the master switch turned off with no tab open), so
-  # the warm start fetches the headers and the first bytes only, and no media range until the bridge has confirmed.
+  # 1b. The mirror permits header prefetches. Once mounted, the player can fetch
+  # its own media while the warm start still waits for the settings message.
   context, page, errors = open_page(browser, {**BASE, 'settingsMs': 1000})
-  page.wait_for_function('window.__NET__.firstFrameAt !== null', timeout=15000)
+  page.wait_for_function('window.__NET__.firstFrameAt !== null && window.__NET__.settingsAfterMount !== undefined', timeout=15000)
   log = net(page)
-  media_before_bridge = [r for r in log['requests'] if r['at'] < 1000 and r['range'] and r['range'][0] > 0]
-  summary['late_bridge'] = {'media_requests_before_bridge': len(media_before_bridge), 'first_frame_after_mount_ms': log['firstFrameAt'] - log['mountAt']}
+  warm_ranges = [r for r in log['requests'][:log['requestsAtMount']] if r['range']]
+  warm_media = [r for r in warm_ranges if r['range'][0] > 0]
+  summary['late_bridge'] = {'warm_media_before_mount': len(warm_media), 'first_frame_after_mount_ms': log['firstFrameAt'] - log['mountAt']}
   if not COMPARE:
-    assert not media_before_bridge, media_before_bridge
+    assert log['settingsAfterMount'], 'the bridge must arrive after the player mounts'
+    assert warm_ranges, 'expected header requests before the player mounts'
+    assert not warm_media, warm_media
     assert log['firstFrameAt'] - log['mountAt'] <= 1500, log['firstFrameAt'] - log['mountAt']
     # The player started before the bridge: the warm start leaves the media to it, nothing is fetched twice.
     asked = [(r['name'], tuple(r['range'])) for r in log['requests'] if r['range'] and not r['aborted']]
@@ -230,7 +239,7 @@ with sync_playwright() as p:
     # K14: the start is not counted as one from memory (only the K2 head was there), so it waits for more than 1.5 s.
     ready = next(e['detail'] for e in report(page)['timeline'] if e['what'] == 'ready to play')
     assert 'needed 1.5 s' not in ready, ready
-    ok('a late bridge: no media range before it confirms the mirrored switch, and the start still works',
+    ok('a late bridge: only headers before mount, then the player fetches each range once',
        first_frame_after_mount_ms=log['firstFrameAt'] - log['mountAt'])
   all_errors += errors; context.close()
 

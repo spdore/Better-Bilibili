@@ -5,15 +5,11 @@
   const INSTALL_FLAG = "__biliThreadRipper0901Installed";
   const BILIBILI_API_ORIGIN = "https://api.bilibili.com";
   const THREAD_OPTIONS = Object.freeze([4, 8, 16, 32, 64, 128]);
-  // Used by the segment notice in onSegment; without it every finished segment threw and
-  // ended the takeover.
   const KIND_LABELS = Object.freeze({ video: "画面", audio: "声音", meta: "视频信息" });
   const SETTINGS_ID = "__bilibili_thread_ripper_native_settings__";
   const SETTINGS_STYLE_ID = "__bilibili_thread_ripper_native_settings_style__";
   if (root[INSTALL_FLAG]) return;
-  // The userscript runs on every bilibili.com page (the extension picks pages in its
-  // manifest). The video takeover belongs to the video pages only: the live site has its
-  // own module (live-hook.js), and elsewhere only the settings panel is wanted.
+  // Live pages have their own player in live-hook.js.
   const pageHost = root.location?.hostname || "";
   if (/(^|\.)bilibili\.com$/i.test(pageHost) && !/^(www|m)\.bilibili\.com$/i.test(pageHost)) return;
 
@@ -23,18 +19,11 @@
   if (!core || !playerFactory || typeof root.fetch !== "function") return;
   Object.defineProperty(root, INSTALL_FLAG, { value: true });
 
-  // C9: one wrapper around fetch and XMLHttpRequest per page. nav-gate.js installs it first and
-  // this file registers its hook there (installKernelNetHook); the downloads use the function
-  // underneath, so they never pass through any hook. Without nav-gate (the userscript build, a
-  // page it does not run on) this file wraps the two itself, as it always did.
+  // C9: share nav-gate hooks when available. Media downloads bypass the hooks.
   const net = root.__BTR_NET__ && typeof root.__BTR_NET__.use === "function" && Number(root.__BTR_NET__.version) >= 1 ? root.__BTR_NET__ : null;
   const nativeFetch = typeof net?.nativeFetch === "function" ? net.nativeFetch : root.fetch.bind(root);
 
-  // K9: the kernel switches the bridge mirrors into localStorage["BTR.kernel"] (contract C1,
-  // bridge.js) are read now, so the warm start and the takeover need not wait for the round trip
-  // to the extension. The bridge's message still decides: it confirms them, or switches the
-  // takeover off again (and cancels the warm start). The other settings keep their defaults
-  // until then, 自动线程数 on as in bridge.js.
+  // K9: start from the C1 mirror until bridge.js confirms the settings or cancels the start.
   const KERNEL_MIRROR_KEY = "BTR.kernel";
   function mirroredSettings() {
     try {
@@ -811,10 +800,7 @@
     }
     const cid = Number(context.cid) || 0;
     const expectedCid = routeCids.get(identity.key) || 0;
-    // The same BVID can contain many parts. A late response from the previous
-    // part must never be cached under, or hot-swapped into, the current part.
-    // The first response for a new route is allowed to establish its CID only
-    // because its route identity was captured when the request was started.
+    // A late response for another part of the same video cannot replace this manifest.
     if (!cid || (expectedCid && cid !== expectedCid)) return;
     if (!expectedCid) routeCids.set(identity.key, cid);
     cachePlayinfo(identity, payload, cid);
@@ -1202,13 +1188,7 @@
     preconnectHosts([...new Set([...custom.slice(0, 2), ...own.slice(0, 2), ...best])].slice(0, PRECONNECT_MAX));
   }
 
-  // K1 warm start. Bilibili's page assigns window.__playinfo__ in an inline script, ~1 s before
-  // its player mounts; the assignment is trapped (an accessor that keeps the value, so the page
-  // reads and may replace it as before) and the headers and first seconds of the streams the
-  // player will pick go into memory then (native-mse-player.js warmStart): when the player
-  // mounts, the takeover has its start at hand. Only with the takeover on in full and for an
-  // ordinary video (episodes play in the compatibility mode); capped at 4 MB, 2 MB while the page
-  // is prerendered. The master switch going off cancels it.
+  // K1: warm the first streams before full takeover. Prerenders use half the normal budget.
   const WARM_LIMIT_BYTES = 4 * 1024 * 1024;
   const WARM_PRERENDER_LIMIT_BYTES = 2 * 1024 * 1024;
   let warm = null;
@@ -1275,9 +1255,7 @@
         playinfo, startTime, preferredCodec: nativeCodec(), preferredQuality, preferredAudio: nativeAudio(),
         autoQuality: preferredQuality ? 0 : nativeAutoQuality() || remembered.a,
         getSettings: () => settings, downloader: sharedDownloader(), cdnBans,
-        // Started from the mirror (C1), which can be stale: the master switch may have gone off
-        // while no Bilibili tab was open to rewrite it. The headers may go; the media waits for
-        // the bridge, whose answer cancels the warm start when the switch is off.
+        // A stale mirror permits headers only. The bridge must confirm before media.
         confirmed: bridgeAnswered,
         limitBytes: state.prerendered ? WARM_PRERENDER_LIMIT_BYTES : WARM_LIMIT_BYTES, signal: controller.signal
       });
@@ -2349,10 +2327,7 @@
     if (player && playerRoute === route && playerContainer?.isConnected && player.video?.isConnected) return;
     if (startingRoute === route) return;
     const container = findContainer();
-    // Bilibili's playback core appears a moment after its player. The compatibility mode
-    // needs it, so each video waits briefly for it instead of falling back at once.
-    // Episodes are only ever sped up in the compatibility mode: Bilibili's own player keeps
-    // playing them, whatever the takeover setting says.
+    // Compatibility mode and episodes wait for the native core to mount.
     const compat = settings.takeover === "compat" || Boolean(identity.epId);
     const rangeTransport = compat ? root.__BILI_NATIVE_RANGE_PLAYER_FACTORY__ : null;
     if (container && rangeTransport && !rangeTransport.supports(container)) {
@@ -2385,10 +2360,7 @@
     const generation = routeGeneration;
     let playinfo = currentPlayinfo(identity);
     if (!playinfo) {
-      // A request that keeps failing (an episode Bilibili will not serve here, its risk
-      // control) is asked again after a growing pause, up to a minute. The loop that calls
-      // startPlayer every second would otherwise ask once a second for as long as the page
-      // stays open.
+      // Respect backoff even when the once-per-second player check calls startPlayer.
       if (playinfoRetry.route === route && Date.now() < playinfoRetry.at) return;
       startingRoute = route;
       routeRequestController?.abort();
@@ -2471,13 +2443,10 @@
     const retakeTime = takeRetakePosition(route, container.querySelector("video"));
     const resumeAfterStop = takeResumeHint(retakeTime !== undefined || (autoRetakeRoute === route && autoRetakeCount > 0));
     try {
-      // The compatibility mode needs Bilibili's own playback core; without it an ordinary
-      // video is taken over as usual (an episode never gets this far without it).
+      // Episodes have already returned if compatibility mode is unavailable.
       const factory = rangeTransport?.supports(container) ? rangeTransport : playerFactory;
       const full = factory === playerFactory;
-      // K6: Bilibili's core stops downloading its own copy of the start as soon as the full
-      // takeover begins (again right before the element changes hands, beforeAttach, when the
-      // core's streams exist only by then).
+      // K6: stop duplicate downloads now and again at attachment when streams exist.
       if (full) lockNativeBuffers();
       const nextPlayer = factory.createNativePlayer({
         container,

@@ -871,7 +871,7 @@
         const pending = downloader.downloadRange({ start: range.start, end: range.end, length: range.length }, resolvers[index], {
           signal: controller.signal, parallel: true, maxConcurrency: WARM_CONNECTIONS[kind], kind, priority: 90, explore: false, maxHosts: startupBudget.hosts()
         }).then((result) => {
-          if (Number.isSafeInteger(result.total)) pageRanges.put(file, range.start, result.bytes, result.total);
+          if (Number.isSafeInteger(result.total)) pageRanges.put(file, range.start, result.bytes, result.total, { takeOwnership: true });
           warmFiles.add(file);
           return range.length;
         }).finally(() => {

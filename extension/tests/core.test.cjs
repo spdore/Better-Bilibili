@@ -232,10 +232,15 @@ test('range queries keep ownership, gap boundaries and LRU order across overlapp
       assert.deepEqual([...(copy?.bytes || [])], expected);
       copy?.bytes.fill(0);
       const whole = cache.get('a', start, end);
-      if (end >= 10) assert.equal(whole, null);
+      const borrowed = cache.getView('a', start, end);
+      if (end >= 10) {
+        assert.equal(whole, null);
+        assert.equal(borrowed, null);
+      }
       else {
         assert.deepEqual([...whole.bytes], expected);
         whole.bytes.fill(0);
+        assert.deepEqual([...borrowed.bytes], expected);
       }
     }
   }
@@ -249,6 +254,26 @@ test('range queries keep ownership, gap boundaries and LRU order across overlapp
   assert.equal(cache.get('a', 0, 2), null);
   assert.deepEqual([...view], [2,3]);
   assert.deepEqual([...cache.get('b', 0, 2).bytes], [4,5,6]);
+});
+
+test('cache borrows only complete allocations and full misses leave LRU untouched', () => {
+  const cache = range.createRangeCache(12);
+  const bytes = Uint8Array.of(2, 3, 4);
+  cache.put('a', 2, bytes, 12, {takeOwnership: true});
+  assert.equal(cache.getView('a', 3, 4).bytes.buffer, bytes.buffer);
+  cache.put('b', 0, Uint8Array.of(0, 1, 2, 3).subarray(1), 12, {takeOwnership: true});
+  assert.equal(cache.getView('b', 0, 2).bytes.buffer.byteLength, 3);
+  assert.equal(cache.getView('a', 2, 5), null);
+  cache.setLimit(3);
+  assert.equal(cache.get('a', 2, 4), null);
+  assert.deepEqual([...cache.get('b', 0, 2).bytes], [1, 2, 3]);
+  cache.setLimit(12);
+  cache.put('a', 2, bytes, 12, {takeOwnership: true});
+  cache.put('a', 0, Uint8Array.of(0, 1, 9, 9, 9, 5), 12, {takeOwnership: true});
+  assert.equal(cache.size, 9);
+  assert.equal(cache.getView('a', 0, 1).bytes.buffer.byteLength, 2);
+  assert.equal(cache.getView('a', 5, 5).bytes.buffer.byteLength, 1);
+  assert.deepEqual([...cache.getView('a', 0, 5).bytes], [0, 1, 2, 3, 4, 5]);
 });
 
 test('single stream chunk returns only the requested bytes, even for an offset view', async () => {

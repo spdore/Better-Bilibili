@@ -73,7 +73,7 @@
   // Each file (the key) keeps byte ranges that never overlap: new bytes only fill the gaps,
   // so 1-4 and then 2-5 are held once. A request is answered only when the ranges hold every
   // byte of it; otherwise it is downloaded as before. Past the limit, the ranges used least
-  // recently go first. put, get and prefix copy the bytes so the caller owns its buffer.
+  // recently go first. By default both reads and writes copy the bytes.
   function createRangeCache(limitBytes) {
     let limit = Math.max(0, Number(limitBytes) || 0);
     const files = new Map();
@@ -107,7 +107,7 @@
       }
       return lo;
     }
-    function read(key, start, end, mode) {
+    function read(key, start, end, mode, full = false) {
       const file = files.get(key);
       if (!file || !(end >= start) || start >= file.total) return null;
       const pieces = file.pieces, first = firstAt(pieces, start);
@@ -115,7 +115,7 @@
       while (at <= end && next < pieces.length && pieces[next].start <= at) {
         at = Math.min(end, pieces[next++].end) + 1;
       }
-      if (at === start || (mode === "full" && at <= end)) return null;
+      if (at === start || (full && at <= end)) return null;
       clock += 1;
       for (let i = first; i < next; i++) pieces[i].used = clock;
       if (mode === "length") return at - start;
@@ -131,12 +131,13 @@
       return { bytes, total: file.total };
     }
     return {
-      get(key, start, end) { return read(key, start, end, "full"); },
-      prefix(key, start, end) { return read(key, start, end, "prefix"); },
+      get(key, start, end) { return read(key, start, end, "copy", true); },
+      prefix(key, start, end) { return read(key, start, end, "copy"); },
       prefixLength(key, start, end) { return read(key, start, end, "length") || 0; },
-      // Only for the MSE player, which never writes to or transfers the returned buffer.
+      // Borrowed views are read-only. Neither Response nor SourceBuffer transfers their input.
+      getView(key, start, end) { return read(key, start, end, "view", true); },
       prefixView(key, start, end) { return read(key, start, end, "view"); },
-      put(key, start, bytes, total) {
+      put(key, start, bytes, total, { takeOwnership = false } = {}) {
         const end = start + bytes.byteLength - 1;
         if (!bytes.byteLength || bytes.byteLength > limit || !Number.isSafeInteger(total) || end >= total) return;
         let file = files.get(key);
@@ -152,7 +153,9 @@
             at = piece.end + 1;
           } else {
             const to = piece ? Math.min(piece.start - 1, end) : end;
-            const part = bytes.slice(at - start, to - start + 1);
+            // Retain a download only if every byte of its allocation counts towards the limit.
+            const own = takeOwnership && at === start && to === end && bytes.byteLength === bytes.buffer.byteLength;
+            const part = own ? bytes : bytes.slice(at - start, to - start + 1);
             pieces.splice(i, 0, { start: at, end: to, bytes: part, used: clock });
             size += part.byteLength;
             at = to + 1;

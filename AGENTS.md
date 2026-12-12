@@ -22,7 +22,8 @@ python3 -m venv .venv
 
 改动 `extension/`（包括测试）后，先确认差异，再运行 `python3 scripts/checksums.py --write`，一同提交更新的清单。
 
-交付前运行 `npm run verify`。依次检查 ESLint、脚本语法、单元测试、源码清单、Chromium 回归及两次打包的一致性。
+交付前运行 `npm run verify`。依次检查 ESLint、脚本语法、单元测试、源码清单、两次打包的一致性和成品包的 Chromium 回归。
+打包时用 esbuild 压缩各个 JavaScript 文件，保留原有路径和注入顺序。直接加载 `extension/` 可调试未压缩源码。
 日志在 `dist/unit.log` 和 `dist/browser.log`，普通包和商店包也在 `dist/`。
 
 ## 交付

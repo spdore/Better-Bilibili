@@ -1518,7 +1518,9 @@
           }
           // A sliding window: the next segment starts as soon as one has been appended. Waiting
           // for a whole batch left the connections idle until its slowest segment arrived.
-          const windowSize = track.started ? fillWindow(track) : 1;
+          // After the last drag, overlap one more segment with the target on each playing track.
+          const resume = candidate.seekPending && candidate.resumeWanted && !seekTimer;
+          const windowSize = track.started ? fillWindow(track) : resume ? Math.min(2, fillWindow(track)) : 1;
           let projectedEnd = bufferedEndAt(track.sourceBuffer, current);
           for (let offset = 0; offset < windowSize; offset += 1) {
             const index = track.nextIndex + offset;

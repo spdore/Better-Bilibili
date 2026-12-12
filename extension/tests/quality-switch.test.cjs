@@ -612,3 +612,31 @@ test('seeks: a buffer refresh during a burst does not download the gap to the ne
     }
   } finally { page.close(); }
 });
+
+for (const playing of [true, false]) {
+  test('seeks: prefetch after a burst ' + (playing ? 'overlaps one segment while playing' : 'waits for the target while paused'), async () => {
+    const page = stage({settings: {bufferAheadAuto: false, bufferAheadSeconds: 30}});
+    const first = gate();
+    try {
+      await page.playTo(3);
+      if (!playing) page.video.pause();
+      page.env.hold = d => d.index === 250 ? first.promise : null;
+      page.video.time = 4;
+      page.video.dispatchEvent(new Event('seeking'));
+      await until(() => page.timeline().some(line => line.startsWith('seek inside buffer')), 'the buffered seek');
+      page.video.time = 500;
+      page.video.dispatchEvent(new Event('seeking'));
+      const at = (kind, index) => page.env.downloads.find(d => d.kind === kind && d.index === index);
+      await until(() => at('video', 250) && at('audio', 250), 'the target segments');
+      for (const kind of ['video', 'audio']) {
+        assert.equal(Boolean(at(kind, 251)), playing, kind + ' follow-up request');
+        assert.equal(at(kind, 252), undefined);
+        if (playing) await until(() => at(kind, 251).done, 'the following segment');
+        assert.equal(page.repAt(502, kind), 0, 'append in order');
+      }
+      first.open();
+      await until(() => page.repAt(502) && page.repAt(502, 'audio') && page.video.stopped === !playing, 'the final position');
+      assert.deepEqual(page.env.fatal, []);
+    } finally { first.open(); page.close(); }
+  });
+}

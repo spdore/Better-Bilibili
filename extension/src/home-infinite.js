@@ -1895,11 +1895,11 @@ html[data-btr-ai-feed] #btr-flow-feed{grid-column:1/-1;min-width:0}
     }
     function warm(screenSize) {
       if (warmJob) return warmJob;
-      const gen = warmGen, mounted = box, n = screenSize() + 3;
+      const gen = warmGen, n = screenSize() + 3;
       warmJob = (async () => {
         const missing = n - usableWarm().length;
         if (missing > 0) await stock(missing);
-        if (!box || box !== mounted || !isLite() || gen !== warmGen) return 0;
+        if (!box || !isLite() || gen !== warmGen) return warmReady();
         const built = [], available = usableWarm().length;
         while (available + built.length < n) {
           const i = buffer.findIndex(c => !hidden(c) && !onPage.has(c.bvid));
@@ -1915,7 +1915,6 @@ html[data-btr-ai-feed] #btr-flow-feed{grid-column:1/-1;min-width:0}
           if (!waiting.length) break;
           await Promise.all(waiting);
         }
-        if (box !== mounted) return 0;
         if (gen !== warmGen) {
           buffer.unshift(...built.map(x => x.__btrCard).filter(c => c && !onPage.has(c.bvid)));
           return 0;
@@ -2023,7 +2022,7 @@ html[data-btr-ai-feed] #btr-flow-feed{grid-column:1/-1;min-width:0}
       bottomHeight = 0;
       current = nearIO = farIO = bottomIO = null; cancelAnimationFrame(reflowFrame); reflowFrame = lastWidth = lastCols = 0;
       records = []; dropped = 0; shown = total = 1; fastUntil = 0; visible.clear(); seen.clear(); buffer = []; batches = 0; paused = false; fails = 0; loading = false; stockJob = null;
-      abortWarm(); warmCards = []; warmAt = 0; themed = themedGrid = null; told = '';
+      warmCards = []; warmAt = 0; themed = themedGrid = null; told = '';
       if (idleT) { (typeof cancelIdleCallback === 'function' ? cancelIdleCallback : clearTimeout)(idleT); idleT = 0; }
       clearTimeout(cooldownT); clearInterval(tickT); hideToast();
       restored();

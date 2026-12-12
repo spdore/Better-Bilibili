@@ -313,7 +313,7 @@ test('换一批 review fixes: own batches survive B 站 noise, presses never wai
  assert.match(src('slate-home.css'),/\.bili-video-card__info--popover\{min-width:180px;margin-block:2px;[^}]*background:var\(--sl-g-tint-3\)!important;[^}]*backdrop-filter:var\(--sl-g-filter-3\)/);
  // DS-T1-2: both homepage shadow sheets drop their transitions while <html data-btr-theme-flip> is up.
  for(const f of [en,inf]){assert.match(f,/FLIP_ON ?= ?':host-context\(html\[data-btr-theme-flip\]\)'/);assert.match(f,/\$\{FLIP_ON\},\$\{FLIP_N\},\$\{FLIP_N\}::before,\$\{FLIP_N\}::after\{transition:none!important\}\n`;/);}
- assert.match(inf,/if \(!box \|\| box !== mounted \|\| !isLite\(\) \|\| gen !== warmGen\) return 0;/);
+ assert.match(inf,/if \(!box \|\| !isLite\(\) \|\| gen !== warmGen\) return warmReady\(\);/);
  // ‹ › settle a painted cold press first, then step from the batch on screen.
  assert.match(en,/function step\(d\) \{\n    commit\(\);/); assert.match(en,/button\('‹',\(\)=>step\(-1\)/); assert.doesNotMatch(en,/show\(index[-+]1\)/);
  // An earlier press's top-up never ends a later press's busy state; settle compares with this page's last batch.

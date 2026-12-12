@@ -514,7 +514,7 @@ def check_split_home(browser):
 
 
 
-def check_spare_covers(browser):
+def check_spare_covers(browser, *, remount=None):
     ctx, page, errors, calls = open_home(browser, infinite=False)
     lead_spans(page, 5)
     page.wait_for_function(f"!{MAST}.querySelector('.ask').hidden")
@@ -533,13 +533,32 @@ def check_spare_covers(browser):
       };
     }""")
     press = f"{MAST}.querySelector('.modes button').click()"
-    page.evaluate(press)
+    if remount == 'hover':
+        page.locator('#btr-flow-toolbar .modes button').first.hover()
+    else:
+        page.evaluate(press)
     page.wait_for_function("probe.done.length >= 13", timeout=2000)
     assert page.evaluate(SHOWN) == original
+    if remount:
+        page.evaluate(f"{MAST}.querySelectorAll('.modes button')[1].click()")
+        page.wait_for_function("document.querySelector('#btr-flow-feed')")
+        page.evaluate(press)
+        page.wait_for_function("document.querySelector('#btr-flow-fill')")
+        page.evaluate("probe.release()")
     page.evaluate("probe.show()")
-    page.wait_for_function("document.querySelectorAll('[data-btr-own-card]').length === 12", timeout=2000)
+    if remount == 'hover':
+        page.mouse.move(2, 2)
+        page.wait_for_function("probe.done.length === 15")
+        page.evaluate(press)
+    page.wait_for_function("window.rolls || document.querySelectorAll('[data-btr-own-card]').length === 12", timeout=2000)
+    assert page.evaluate("window.rolls") == 0, 'unexpected native refresh'
     first = page.evaluate(SHOWN)
     assert first == [bv(i) for i in (8, 9, 10, 11, *range(100, 108))], first
+    if remount:
+        assert page.evaluate("window.rolls") == 0 and not errors, (calls, errors)
+        ok(f'往下刷 and back during {remount} keeps the requested batch without a native refresh')
+        ctx.close()
+        return
     page.evaluate(press)
     page.wait_for_function("probe.done.length >= 26", timeout=2000)
     assert page.evaluate(SHOWN) == first
@@ -557,6 +576,8 @@ with sync_playwright() as p:
     exe = os.environ.get('CHROMIUM_PATH') or None
     browser = p.chromium.launch(executable_path=exe, headless=True)
     check_spare_covers(browser)
+    check_spare_covers(browser, remount='press')
+    check_spare_covers(browser, remount='hover')
     check_stream(browser)
     check_lead_cancel(browser)
     check_split_home(browser)

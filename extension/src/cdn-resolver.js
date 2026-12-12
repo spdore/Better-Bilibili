@@ -308,12 +308,11 @@
   // many more only when none of them has answered after about a second (idm-downloader.js).
   const STARTUP_RACE = 3;
 
-  function createResolver(representation, getMode, bans = null, getCustomHosts = null, board = scoreboard) {
+  function createResolver(representation, getMode, bans = null, getCustomHosts = null, board = scoreboard, routes = new Map()) {
     const health = new Map();
     // What is known about a node's speed, per node and file, without the query. An address
     // with a fresh signature is the same route, so it starts with what its predecessor
     // measured. Failures are not kept here: those belong to the address they happened on.
-    const routes = new Map();
     const routeKeys = new Map();
     const route = (url) => {
       let key = routeKeys.get(url);

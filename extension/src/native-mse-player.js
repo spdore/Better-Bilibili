@@ -606,11 +606,15 @@
   // every retake ask the same nodes for the same file, and what one of them measured (the
   // header race's winner above all) is what the next one starts from.
   const sharedResolvers = new WeakMap();
+  // The API and native playlists have distinct objects and signatures. Share only
+  // host/path measurements for the two warmed files, never URLs or failures.
+  const warmRoutes = new Map();
   function resolverFor(representation, getSettings, bans) {
     const kept = representation && typeof representation === "object" ? sharedResolvers.get(representation) : null;
     if (kept && kept.bans === (bans || null)) return kept.resolver;
     const settingsOf = () => core.normalizeSettings(getSettings());
-    const resolver = resolverFactory.createResolver(representation, () => settingsOf().mode, bans, () => settingsOf().customHosts);
+    const resolver = resolverFactory.createResolver(representation, () => settingsOf().mode, bans, () => settingsOf().customHosts,
+      undefined, warmRoutes.get(fileKeyOf(representation)));
     if (representation && typeof representation === "object") sharedResolvers.set(representation, { bans: bans || null, resolver });
     return resolver;
   }
@@ -826,6 +830,8 @@
     const duration = Number(selection.dash?.duration) || 0;
     const tracks = [["audio", selection.audio], ["video", selection.preferred]];
     const done = (async () => {
+      warmRoutes.clear();
+      for (const [, item] of tracks) warmRoutes.set(fileKeyOf(item), new Map());
       const resolvers = tracks.map(([, representation]) => resolverFor(representation, getSettings, options.cdnBans));
       const headers = await Promise.all(tracks.map(([kind, representation], index) => loadHeadersShared(kind, representation, resolvers[index], downloader, signal,
         startTime < 0.5 ? headBytesFor(representation, duration) : 0)));

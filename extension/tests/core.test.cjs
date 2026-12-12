@@ -312,3 +312,22 @@ test('resolver refreshes signatures, modes and edited host lists without caching
   hosts.length = 0;
   check();
 });
+
+test('warm and player resolvers share host and path measurements but keep signatures and failures local', () => {
+  const routes = new Map();
+  const resolver = baseUrl => cdn.createResolver({baseUrl}, () => 'auto', null, null, null, routes);
+  const first = 'https://a.bilivideo.com/v.m4s?token=1';
+  const fresh = 'https://a.bilivideo.com/v.m4s?token=2';
+  const warm = resolver(first), player = resolver(fresh);
+  assert.equal(player.proven(fresh), false);
+  warm.success(first, 1024);
+  assert.equal(player.proven(fresh), true);
+  assert.equal(player.proven('https://a.bilivideo.com/a.m4s'), false);
+  assert.equal(player.proven('https://b.bilivideo.com/v.m4s'), false);
+  assert.equal(player.proven('https://a.bilivideo.com/relay/v.m4s'), false);
+  warm.failure(first, {status: 429, retryAfterMs: 12000});
+  assert(warm.retryAfter(first) > 0);
+  assert.equal(player.retryAfter(fresh), 0);
+  assert(player.urls().includes(fresh));
+  assert(!player.urls().includes(first));
+});

@@ -261,7 +261,12 @@ with sync_playwright() as p:
     asked = [(r['name'], tuple(r['range'])) for r in log['requests'] if r['range'] and not r['aborted']]
     assert len(asked) == len(set(asked)), asked
     assert sum(e['what'] == 'took over' for e in report(page)['page']) == 1
-    ok('part metadata and native playlist overlap without fetching the second audio segment twice')
+    # A new playlist object still knows the host that just served each file's header.
+    # Include cancelled probes when counting attempts for the first media bytes.
+    for track in (VIDEO, AUDIO):
+      media = [r['range'] for r in log['requests'] if r['name'] == track[0] and r['range'][0] > 0]
+      assert media and media.count(media[0]) == 1, media
+    ok('part metadata and native playlist share header measurements and fetch each segment once')
     all_errors += errors; context.close()
 
   # 2. The short-visit ramp: in the first 30 s watched, no more than 15 s (+ one 2 s segment) ahead.

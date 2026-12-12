@@ -61,6 +61,11 @@ ENV = r'''
   });
   window.fetch = async (input, init = {}) => {
     const url = new URL(String(input));
+    if (cfg.handoff && url.hostname === 'api.bilibili.com') {
+      log.playlists ??= [];
+      log.playlists.push([url.pathname, url.searchParams.get('cid')]);
+      return Response.json(window.fixturePlaylist);
+    }
     const name = url.pathname.slice(url.pathname.lastIndexOf('/') + 1);
     const entry = {at: Math.round(performance.now() - T0), host: url.hostname, name, range: null, done: null, aborted: false};
     log.requests.push(entry);
@@ -69,6 +74,10 @@ ENV = r'''
     const bytes = bytesOf[name];
     const start = range ? Number(range[1]) : 0, end = Math.min(bytes.length - 1, range ? Number(range[2]) : bytes.length - 1);
     entry.range = [start, end];
+    if (cfg.handoff && log.requests.length === 1) {
+      // Bilibili gets its own playlist while the kernel is loading the headers.
+      window.fetch('https://api.bilibili.com/x/player/wbi/playurl?bvid=BV1warmStart1&cid=101');
+    }
     log.inflight += 1;
     log.maxInflight = Math.max(log.maxInflight, log.inflight);
     if (log.firstFrameAt === null) log.maxInflightBeforeFrame = Math.max(log.maxInflightBeforeFrame, log.inflight);
@@ -138,10 +147,11 @@ def html(cfg):
   # nav-gate.js (WP-2, contract C9) goes first when the copy has it and the scenario asks for it.
   names = (['nav-gate.js'] if cfg.get('navGate') and (SRC / 'nav-gate.js').exists() else []) + KERNEL
   scripts = ''.join(f'<script src="/__btr/{name}"></script>' for name in names)
+  playlist = 'fixturePlaylist' if cfg.get('handoff') else '__playinfo__'
   return f'''<!doctype html><html><head><meta charset="utf-8">
 <script>window.__CFG__={json.dumps(cfg)};</script><script src="/__btr/__files.js"></script><script>{ENV}</script>
 {scripts}
-<script>window.__playinfo__={json.dumps(PLAYINFO)}</script>
+<script>window.{playlist}={json.dumps(PLAYINFO)}</script>
 <script>window.__INITIAL_STATE__={{"videoData":{{"bvid":"{BVID}","aid":7,"cid":101,"pages":[{{"cid":101}}]}}}}</script>
 </head><body><div id="bilibili-player"></div><script>{MOUNT}</script></body></html>'''
 
@@ -242,6 +252,17 @@ with sync_playwright() as p:
     ok('a late bridge: only headers before mount, then the player fetches each range once',
        first_frame_after_mount_ms=log['firstFrameAt'] - log['mountAt'])
   all_errors += errors; context.close()
+
+  if not COMPARE:
+    context, page, errors = open_page(browser, {**BASE, 'handoff': True, 'navGate': True, 'mountMs': 300})
+    page.wait_for_function('window.__NET__.firstFrameAt !== null', timeout=15000)
+    log = net(page)
+    assert log['playlists'] == [['/x/player/playurl', '101'], ['/x/player/wbi/playurl', '101']], log['playlists']
+    asked = [(r['name'], tuple(r['range'])) for r in log['requests'] if r['range'] and not r['aborted']]
+    assert len(asked) == len(set(asked)), asked
+    assert sum(e['what'] == 'took over' for e in report(page)['page']) == 1
+    ok('part metadata and native playlist overlap without fetching the second audio segment twice')
+    all_errors += errors; context.close()
 
   # 2. The short-visit ramp: in the first 30 s watched, no more than 15 s (+ one 2 s segment) ahead.
   context, page, errors = open_page(browser, {**BASE, 'mountMs': 300, 'settingsMs': 350, 'hydrateMs': 600})

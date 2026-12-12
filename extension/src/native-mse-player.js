@@ -1407,6 +1407,8 @@
       for (const track of candidate.tracks) {
         const index = track.startupIndex + 1;
         track.followupScheduled = true;
+        // Once this track has started, its sliding window already owns the next segment.
+        if (track.started) continue;
         const segment = track.sidx.segments[index];
         if (segment) track.prefetches.set(index, segmentDownload(candidate, track, segment, index, {
           priority: 70

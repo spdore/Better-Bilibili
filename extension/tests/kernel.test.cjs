@@ -556,6 +556,29 @@ test('page-hook: the initial part list starts media while the native player gets
   assert.equal(page.requests.length, 2);
 });
 
+test('page-hook: a playlist for another part cannot claim the known CID while the initial request is pending', async () => {
+  const page = pageHook({
+    sandbox(root) {
+      root.location.search = '?p=2';
+      root.__INITIAL_STATE__ = {videoData: {bvid: BVID, pages: [{cid: 101}, {cid: 202}]}};
+    },
+    fetch(url) {
+      if (!url.includes('wbi')) return new Promise(() => {});
+      const info = dashInfo(1900000000);
+      info.data.marker = new URL(url).searchParams.get('cid');
+      return Response.json(info);
+    }
+  });
+  page.send('settings', {enabled: true});
+  for (const cid of [101, 202]) {
+    await page.pageFetch(`https://api.bilibili.com/x/player/wbi/playurl?bvid=${BVID}&cid=${cid}`);
+    await new Promise(resolve => setImmediate(resolve));
+    await page.clock.advance(50);
+    assert.equal(page.players.length, cid === 101 ? 0 : 1);
+  }
+  assert.equal(page.players[0].options.playinfo.data.marker, '202');
+});
+
 test('page-hook: media readiness starts playback without a native request and respects cancellation', async () => {
   for (const action of ['ready', 'disabled', 'failed', 'navigated']) {
     const prepared = Promise.withResolvers();

@@ -2369,6 +2369,7 @@
       stats.playerState = "waiting";
       schedulePublish();
       const cid = initialPartCid(identity);
+      if (cid) routeCids.set(route, cid);
       try {
         playinfo = await fetchRoutePlayinfo(cid ? { ...identity, cid } : identity, controller.signal);
         playinfoRetry = { route: "", at: 0, count: 0 };

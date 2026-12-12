@@ -121,6 +121,15 @@ MOUNT = r'''
     video.muted = true; video.width = 640; video.height = 360;
     const button = document.createElement('div'); button.className = 'bpx-player-ctrl-btn';
     box.append(video, button);
+    if (cfg.lateCore) {
+      const core = player.__core;
+      player.__core = () => { window.__NET__.coreRead = true; return null; };
+      window.mountCore = () => {
+        player.__core = core;
+        player.getQuality = () => ({newQ: 0, realQ: 80, newA: 0});
+        video.src = URL.createObjectURL(new MediaSource());
+      };
+    }
     host.append(box);
     window.__NET__.mountAt = Math.round(performance.now() - window.__T0__);
     window.__NET__.requestsAtMount = window.__NET__.requests.length;
@@ -267,6 +276,17 @@ with sync_playwright() as p:
       media = [r['range'] for r in log['requests'] if r['name'] == track[0] and r['range'][0] > 0]
       assert media and media.count(media[0]) == 1, media
     ok('part metadata and native playlist share header measurements and fetch each segment once')
+    all_errors += errors; context.close()
+
+    context, page, errors = open_page(browser, {**BASE, 'lateCore': True, 'mountMs': 300})
+    page.wait_for_function('window.__NET__.coreRead')
+    assert not page.evaluate('document.querySelector("video").src'), 'attached before the native source'
+    page.evaluate('mountCore()')
+    page.wait_for_function('window.__NET__.firstFrameAt !== null', timeout=15000)
+    events = [e['what'] for e in report(page)['page']]
+    assert events.count('took over') == 1 and 'Bilibili replaced the video source' not in events, events
+    assert page.evaluate("JSON.parse(localStorage.getItem('BTR.startQn'))?.a") == 80
+    ok('a late native core supplies the initial automatic quality before a single takeover')
     all_errors += errors; context.close()
 
   # 2. The short-visit ramp: in the first 30 s watched, no more than 15 s (+ one 2 s segment) ahead.

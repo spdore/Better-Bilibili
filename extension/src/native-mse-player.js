@@ -493,12 +493,18 @@
       video.addEventListener("loadstart", check);
     });
   }
-  // waitForSource: the player's first start. Its container is now found within a task of
-  // appearing (page-hook.js watchForContainer), which can be before Bilibili's core has given
-  // the element its MediaSource; attaching then made the core's own src write a moment later
-  // look like a source change, and the takeover started over (650 ms, and a count towards
-  // SOURCE_LOOP_LIMIT). So when the core exists but has no stream yet, the attach waits for
-  // its source too, within the same NATIVE_SOURCE_WAIT_MS.
+  // The player API can precede both its core and the menu's automatic quality.
+  // Wait once per element, even if the native playlist arrives during the wait.
+  const firstSources = new WeakMap();
+  function pendingFirstSource(video) {
+    if (firstSources.has(video)) return firstSources.get(video);
+    if (!video || video.src || video.currentSrc || video.srcObject || typeof root.player?.__core !== "function") return null;
+    try { if (root.player.__core()) return null; } catch (_error) { return null; }
+    const pending = waitForPageSource(video, NATIVE_SOURCE_WAIT_MS).then(() => { firstSources.set(video, null); });
+    firstSources.set(video, pending);
+    return pending;
+  }
+  // A mounted core may still be creating its stream and buffers (#29).
   function nativeSourceSettled(video, waitForSource = false) {
     const source = pageSourceOf(video);
     if (!source) {
@@ -2694,7 +2700,7 @@
     createNativePlayer, playbackDeadlineAt, qualityLabel, selectRepresentations, warmDecodeInfo, decodeEfficiency, codecPriority, backBufferSeconds,
     // The start path (page-hook.js): the warm start, the page cache it fills, the start-up
     // budget and what the short-visit ramp has counted.
-    warmStart, decodeReady, startupBudget,
+    warmStart, decodeReady, startupBudget, pendingFirstSource,
     // page-hook.js: true from the takeover decision (the core's downloads stopped) until
     // Bilibili's player gets the video back; see installNativeErrorGuard.
     leftoverGuard: (on) => { takeoverDecided = Boolean(on); },

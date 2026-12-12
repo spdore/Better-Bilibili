@@ -1062,14 +1062,8 @@
     return containerCandidates().find((node) => node.querySelector("video") && node.clientWidth > 200) || null;
   }
 
-  // K6: the player's container is watched for, not polled for every 350 ms (which added 175 ms
-  // on average to every start): the document until #bilibili-player exists, then that element.
-  // While B 站 mounts its player the page changes every task, so reading the container's width
-  // from the mutation callback laid the half-parsed page out again each time (~30 ms of forced
-  // layouts per video load, measured). On a shown page the width comes from a ResizeObserver
-  // instead, which reports it after the browser's own layout. A hidden or prerendered page has no
-  // rendering steps (a ResizeObserver would wait for it to be shown), so it keeps reading the
-  // width directly. The one-second tick below stays the safety net.
+  // Observe the container as it mounts. A visible page gets its width after layout
+  // from ResizeObserver. Hidden and prerendered pages need the direct width check.
   let containerWatch = null;
   function stopContainerWatch() {
     containerWatch?.observer.disconnect();
@@ -2411,6 +2405,14 @@
           });
           return;
         }
+      }
+    }
+    if (!compat && !player && route === bootRouteKey) {
+      const pending = playerFactory.pendingFirstSource?.(container.querySelector("video"));
+      if (pending) {
+        await pending;
+        if (generation === routeGeneration && settings.enabled && !player && routeIdentity()?.key === route) startPlayer();
+        return;
       }
     }
     preconnectFor(playinfo);

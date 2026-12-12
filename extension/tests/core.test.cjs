@@ -276,6 +276,65 @@ test('cache borrows only complete allocations and full misses leave LRU untouche
   assert.deepEqual([...cache.getView('a', 0, 5).bytes], [0, 1, 2, 3, 4, 5]);
 });
 
+test('multi-piece downloads copy each network chunk directly into its final range', async () => {
+  let copied = 0;
+  class Bytes extends Uint8Array {
+    set(source, offset) { copied += source.byteLength; super.set(source, offset); }
+  }
+  const ctx = load(undefined, {Uint8Array: Bytes});
+  const start = 213, length = 1024 * 1024 + 13;
+  const input = Bytes.from({length}, (_, i) => i % 251);
+  const d = makeDownload(ctx, async (_, init) => {
+    const r = requestRange(init);
+    const offset = r.start - start, end = offset + r.length;
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(input.subarray(offset, offset + 137));
+        controller.enqueue(input.subarray(offset + 137, end));
+        controller.close();
+      }
+    }), {status:206, headers:{'Content-Range':`bytes ${r.start}-${r.end}/${start + length}`}});
+  });
+  const result = await d.downloadRange({start, end:start + length - 1, length}, resolver());
+  assert(result.pieceCount > 1);
+  assert.deepEqual(result.bytes, input);
+  assert.equal(result.bytes.buffer.byteLength, length);
+  assert.equal(copied, length);
+});
+
+test('a partial piece resumes at the missing tail and keeps ordered delivery exact', async () => {
+  const start = 321, length = 1024 * 1024, total = start + length;
+  const data = Uint8Array.from({length}, (_, i) => i % 251);
+  for (const streamed of [false, true]) {
+    const requests = [], delivered = [];
+    const d = makeDownload(load(), async (_, init) => {
+      const r = requestRange(init);
+      requests.push(r);
+      const offset = r.start - start;
+      const count = r.start === start ? 32768 : r.length;
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(data.subarray(offset, offset + 129));
+          controller.enqueue(data.subarray(offset + 129, offset + count));
+          controller.close();
+        }
+      }), {status:206, headers:{'Content-Range':`bytes ${r.start}-${r.end}/${total}`}});
+    });
+    const result = await d.downloadRange({start, end:total - 1, length}, resolver(), {
+      onOrderedChunk: streamed ? (bytes, piece) => {
+        assert.equal(piece.index, delivered.length);
+        assert.equal(bytes.buffer.byteLength, piece.length);
+        delivered.push(bytes);
+      } : null
+    });
+    assert(result.pieceCount > 1);
+    assert.equal(requests.length, result.pieceCount + 1);
+    const first = requests.find(r => r.start === start);
+    assert(requests.some(r => r.start === start + 32768 && r.end === first.end));
+    assert.deepEqual(streamed ? range.concatChunks(delivered, length) : result.bytes, data);
+  }
+});
+
 test('single stream chunk returns only the requested bytes, even for an offset view', async () => {
   for (const chunk of [Uint8Array.of(1,2,3), Uint8Array.of(9,1,2,3,8).subarray(1,4)]) {
     const d = makeDownload(load(), async () => new Response(new ReadableStream({

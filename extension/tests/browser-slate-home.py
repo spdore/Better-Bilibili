@@ -514,9 +514,49 @@ def check_split_home(browser):
 
 
 
+def check_spare_covers(browser):
+    ctx, page, errors, calls = open_home(browser, infinite=False)
+    lead_spans(page, 5)
+    page.wait_for_function(f"!{MAST}.querySelector('.ask').hidden")
+    original = page.evaluate(SHOWN)
+    # Hold the last cover on screen and the first spare independently, after the real image has decoded.
+    page.evaluate("""() => {
+      const decode = HTMLImageElement.prototype.decode, probe = window.probe = {started: 0, done: []};
+      const visible = new Promise(r => probe.show = r), spare = new Promise(r => probe.release = r);
+      HTMLImageElement.prototype.decode = async function() {
+        if (!this.src.includes('/archive/r')) return decode.call(this);
+        const i = probe.started++;
+        await decode.call(this);
+        if (i === 11) await visible;
+        if (i === 12) await spare;
+        probe.done.push(i);
+      };
+    }""")
+    press = f"{MAST}.querySelector('.modes button').click()"
+    page.evaluate(press)
+    page.wait_for_function("probe.done.length >= 13", timeout=2000)
+    assert page.evaluate(SHOWN) == original
+    page.evaluate("probe.show()")
+    page.wait_for_function("document.querySelectorAll('[data-btr-own-card]').length === 12", timeout=2000)
+    first = page.evaluate(SHOWN)
+    assert first == [bv(i) for i in (8, 9, 10, 11, *range(100, 108))], first
+    page.evaluate(press)
+    page.wait_for_function("probe.done.length >= 26", timeout=2000)
+    assert page.evaluate(SHOWN) == first
+    assert page.evaluate(f"{MAST}.querySelector('.modes button').getAttribute('aria-busy')") == 'true'
+    page.evaluate("probe.release()")
+    page.wait_for_function(f"""document.querySelector('[data-btr-own-card] a[href*="{bv(108)}"]')""", timeout=2000)
+    second = page.evaluate(SHOWN)
+    assert second[0] == bv(108) and len(second) == len(set(second)) == 12 and not set(first) & set(second), second
+    assert page.evaluate("window.rolls") == 0 and not errors, (calls, errors)
+    ok('换一批 waits for visible covers only, then keeps the pending spare first on the next press')
+    ctx.close()
+
+
 with sync_playwright() as p:
     exe = os.environ.get('CHROMIUM_PATH') or None
     browser = p.chromium.launch(executable_path=exe, headless=True)
+    check_spare_covers(browser)
     check_stream(browser)
     check_lead_cancel(browser)
     check_split_home(browser)

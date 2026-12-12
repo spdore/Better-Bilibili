@@ -210,3 +210,54 @@ test('downloader parking: shown-time timeout and a cancel while parked',async()=
  await assert.rejects(w,e=>e.name==='AbortError');parking.resume();
  await parking.wait();
 });
+
+test('range queries keep ownership, gap boundaries and LRU order across overlapping writes', () => {
+  const cache = range.createRangeCache(12);
+  const original = Uint8Array.of(2, 3, 4);
+  cache.put('a', 2, original, 20);
+  original.fill(99);
+  cache.put('a', 7, Uint8Array.of(7, 8), 20);
+  cache.put('a', 0, Uint8Array.of(0, 1, 9, 9, 9, 5), 20);
+  assert.equal(cache.prefixLength('a', 0, 15), 6);
+  assert.equal(cache.prefixLength('a', 6, 8), 0);
+  assert.equal(cache.get('a', 0, 8), null);
+  cache.put('a', 5, Uint8Array.of(99, 6, 99, 99, 9), 20);
+  assert.equal(cache.size, 10);
+  for (let start = 0; start <= 10; start++) {
+    for (let end = start; end < 13; end++) {
+      const expected = Array.from({length: Math.min(10, end + 1) - start}, (_, i) => start + i);
+      assert.equal(cache.prefixLength('a', start, end), expected.length);
+      assert.deepEqual([...(cache.prefixView('a', start, end)?.bytes || [])], expected);
+      const copy = cache.prefix('a', start, end);
+      assert.deepEqual([...(copy?.bytes || [])], expected);
+      copy?.bytes.fill(0);
+      const whole = cache.get('a', start, end);
+      if (end >= 10) assert.equal(whole, null);
+      else {
+        assert.deepEqual([...whole.bytes], expected);
+        whole.bytes.fill(0);
+      }
+    }
+  }
+  cache.clear();
+  cache.put('a', 0, Uint8Array.of(1,2,3), 20);
+  cache.put('b', 0, Uint8Array.of(4,5,6), 10);
+  const view = cache.prefixView('a', 1, 2).bytes;
+  assert.equal(view.buffer, cache.prefixView('a', 0, 2).bytes.buffer);
+  cache.prefixLength('b', 0, 1);
+  cache.setLimit(3);
+  assert.equal(cache.get('a', 0, 2), null);
+  assert.deepEqual([...view], [2,3]);
+  assert.deepEqual([...cache.get('b', 0, 2).bytes], [4,5,6]);
+});
+
+test('single stream chunk returns only the requested bytes, even for an offset view', async () => {
+  for (const chunk of [Uint8Array.of(1,2,3), Uint8Array.of(9,1,2,3,8).subarray(1,4)]) {
+    const d = makeDownload(load(), async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(chunk); controller.close(); }
+    }), {status:206, headers:{'Content-Range':'bytes 0-2/10'}}));
+    const result = await d.downloadRange({start:0, end:2, length:3}, resolver(), {parallel:false});
+    assert.deepEqual([...new Uint8Array(result.bytes.buffer)], [1,2,3]);
+    if (chunk.buffer.byteLength === 3) assert.equal(result.bytes.buffer, chunk.buffer);
+  }
+});

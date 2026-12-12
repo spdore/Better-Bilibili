@@ -29,7 +29,7 @@ def ok(name):
 def shot(page, name):
     if PREVIEW:
         path = pathlib.Path(PREVIEW); path.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(path / name))
+        page.screenshot(path=str(path / name), animations='disabled')
 
 
 def bv(n):
@@ -141,13 +141,14 @@ def open_home(browser, *, infinite, viewport=(1920, 1080), slate=True, before=No
     ctx.route('https://api.bilibili.com/x/web-interface/nav*', lambda r: reply(r, NAV))
     calls = {'rcmd': 0, 'search': 0}
 
+    published = int(time.mktime((*time.localtime()[:3], 12, 0, 0, 0, 0, -1))) if PREVIEW else int(time.time())
     # Each feed page repeats two videos of B 站's first screen and four of the page before it.
     def rcmd(r):
         calls['rcmd'] += 1
         i = calls['rcmd']
         ids = FIRST[(i * 2) % 12:(i * 2) % 12 + 2] + [bv(100 * (i - 1) + k) for k in range(8, 12)] + [bv(100 * i + k) for k in range(12)]
         items = [{'goto': 'av', 'id': 1 + n, 'bvid': b, 'title': f'推荐 {b}', 'pic': f'https://i0.hdslb.com/bfs/archive/r{n}.jpg', 'duration': 300 + n,
-                  'pubdate': int(time.time()) - 3600 * (3 + n % 40), 'owner': {'name': f'UP {n}', 'mid': 2000 + n},
+                  'pubdate': published - 3600 * (3 + n % 40), 'owner': {'name': f'UP {n}', 'mid': 2000 + n},
                   'stat': {'view': 4000 + 1500 * ((n * 7) % 13), 'danmaku': 20 + n}} for n, b in enumerate(ids)]
         def release(code=0):
             reply(r, {'code': code, 'data': {'item': items}})
@@ -167,7 +168,7 @@ def open_home(browser, *, infinite, viewport=(1920, 1080), slate=True, before=No
         word = parse_qs(urlsplit(r.request.url).query)['keyword'][0]
         ids = FIRST[:4] + [bv(k) for k in range(0, 6)] + [bv(100 + k) for k in range(0, 4)] + [bv(50000 + calls['search'] * 100 + k) for k in range(14)]
         items = [{'type': 'video', 'bvid': b, 'aid': 7000 + n, 'title': f'{word} {b}', 'author': '测试 UP', 'mid': 3000 + n, 'duration': '12:30',
-                  'pubdate': int(time.time()) - 86400, 'play': 3000 + 997 * n, 'video_review': 40 + n, 'pic': f'//i0.hdslb.com/bfs/archive/s{n}.jpg'} for n, b in enumerate(ids)]
+                  'pubdate': published - 86400, 'play': 3000 + 997 * n, 'video_review': 40 + n, 'pic': f'//i0.hdslb.com/bfs/archive/s{n}.jpg'} for n, b in enumerate(ids)]
         reply(r, {'code': 0, 'data': {'result': items, 'numPages': 1}})
     ctx.route('https://api.bilibili.com/x/web-interface/wbi/search/type*', search)
     # J-12: a card hovered 150ms has its chapters read ahead (slate-boot readAhead): the part's cid, then its player answer.
@@ -178,6 +179,12 @@ def open_home(browser, *, infinite, viewport=(1920, 1080), slate=True, before=No
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+    if PREVIEW:
+        # Keep the masthead clock and relative dates comparable across builds.
+        page.add_init_script("""{
+          const start = performance.now(), noon = new Date().setHours(12, 0, 0, 0);
+          Date.now = () => noon + Math.floor(performance.now() - start);
+        }""")
     page.goto(url)
     if before:
         page.evaluate(before)

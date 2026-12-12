@@ -632,7 +632,7 @@
         const bytes = new Uint8Array(await response.arrayBuffer());
         if (bytes.byteLength > received.expectedLength) throw new RangeError("CDN 返回的字节超过请求范围，已中止");
         received.bytes += bytes.byteLength;
-        received.chunks?.push(bytes);
+        received.chunks.push(bytes);
         if (settings.autoConcurrency) autoConcurrency.activity();
         report({ phase: "progress", id: transferId, bytes: bytes.byteLength });
         return bytes;
@@ -643,7 +643,7 @@
       const cancelReader = () => { reader.cancel(controller.signal.reason).catch(() => {}); };
       controller.signal.addEventListener("abort", cancelReader, { once: true });
       if (controller.signal.aborted) cancelReader();
-      const chunks = [];
+      const chunks = received.chunks, first = chunks.length;
       let total = 0;
       let stallTimer = null;
       const armStall = () => {
@@ -658,13 +658,12 @@
           if (done) break;
           armStall();
           const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
-          chunks.push(chunk);
           total += chunk.byteLength;
           if (total > received.expectedLength) throw new RangeError("CDN 返回的字节超过请求范围，已中止");
           received.bytes += chunk.byteLength;
           // The recorder keeps what a failed attempt already received, so a retry or a
           // hedge copy can ask only for the missing tail.
-          received.chunks?.push(chunk);
+          received.chunks.push(chunk);
           if (settings.autoConcurrency) autoConcurrency.activity();
           report({ phase: "progress", id: transferId, bytes: chunk.byteLength });
         }
@@ -677,11 +676,14 @@
         controller.signal.removeEventListener("abort", cancelReader);
         reader.releaseLock?.();
       }
+      // A fetch chunk may be a view into a larger allocation. Only pass through
+      // a complete buffer: XHR consumers expose its ArrayBuffer directly.
+      if (chunks.length === first + 1 && chunks[first].buffer.byteLength === total) return chunks[first];
       const bytes = new Uint8Array(total);
       let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.byteLength;
+      for (let i = first; i < chunks.length; i++) {
+        bytes.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
       }
       return bytes;
     }
@@ -1203,6 +1205,7 @@
               const item = ordered[next];
               ordered[next] = null;
               await onOrderedChunk(item.bytes, pieces[next], item.total);
+              item.bytes = null; // Promise.all only needs the file length and host after delivery.
               next += 1;
             }
           });
@@ -1312,6 +1315,7 @@
         options.deadline
       );
       await options.onOrderedChunk(headResult.bytes, head, headResult.total);
+      headResult.bytes = null;
       if (head.end >= range.end) {
         options.onStartupScheduled?.();
         return {
@@ -1412,7 +1416,8 @@
       const primaries = parallel ? assignPrimaries(preferredUrls, resolver, pieces.length) : [];
       const earlyHedge = createEarlyHedge(rescueReserve);
       const progressive = typeof options.onOrderedChunk === "function";
-      const delivery = orderedDelivery(pieces, options.onOrderedChunk);
+      const delivery = progressive && orderedDelivery(pieces, options.onOrderedChunk);
+      let bytes = null;
       const results = await Promise.all(pieces.map(async (piece) => {
         const result = await downloadPiece(
           piece,
@@ -1426,13 +1431,21 @@
           earlyHedge
         );
         if (progressive) await delivery.add(piece.index, result);
+        else {
+          if (pieces.length === 1) bytes = result.bytes;
+          else {
+            bytes ??= new Uint8Array(range.length);
+            bytes.set(result.bytes, piece.start - range.start);
+          }
+          result.bytes = null;
+        }
         return result;
       }));
       if (progressive) await delivery.done();
       const totals = results.map((item) => item.total).filter(Number.isSafeInteger);
       if (totals.length && totals.some((value) => value !== totals[0])) throw new Error("不同 CDN 返回的文件总长度不一致");
       return {
-        bytes: progressive ? null : core.concatChunks(results.map((item) => item.bytes), range.length),
+        bytes,
         byteLength: range.length,
         pieceCount: pieces.length,
         streamed: progressive,

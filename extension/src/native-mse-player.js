@@ -576,7 +576,7 @@
   // network; ranges still on their way are waited for instead of being asked for twice.
   const PAGE_CACHE_BYTES = 8 * 1024 * 1024;
   const pageRanges = typeof core.createRangeCache === "function" ? core.createRangeCache(PAGE_CACHE_BYTES)
-    : { get: () => null, prefix: () => null, put() {}, size: 0 };
+    : { get: () => null, prefixView: () => null, prefixLength: () => 0, put() {}, size: 0 };
   const pendingRanges = new Map();
   function registerPending(file, start, end, promise) {
     let list = pendingRanges.get(file);
@@ -649,9 +649,9 @@
       if (!combined) combined = await downloader.downloadRange({ start, end, length: end - start + 1 }, resolver, { signal, parallel: false, kind: "meta" });
       const bytes = combined.bytes;
       initialization = bytes.slice(ranges.init.start - start, ranges.init.end - start + 1);
-      indexBytes = bytes.slice(ranges.index.start - start, ranges.index.end - start + 1);
+      indexBytes = bytes.subarray(ranges.index.start - start, ranges.index.end - start + 1);
       if (last > end && Number.isSafeInteger(combined.total) && bytes.byteLength > end - start + 1) {
-        pageRanges.put(fileKeyOf(representation), end + 1, bytes.slice(end - start + 1), combined.total);
+        pageRanges.put(fileKeyOf(representation), end + 1, bytes.subarray(end - start + 1), combined.total);
       }
     } else {
       [initialization, indexBytes] = await Promise.all([
@@ -833,8 +833,8 @@
       for (const [index, [, representation]] of tracks.entries()) {
         const ranges = segmentBase(representation);
         spent += ranges.index.end - Math.min(ranges.init.start, ranges.index.start) + 1;
-        spent += pageRanges.prefix(fileKeyOf(representation), ranges.index.end + 1, ranges.index.end + HEAD_MAX_BYTES)?.bytes.byteLength || 0;
         headers[index].file = fileKeyOf(representation);
+        spent += pageRanges.prefixLength(headers[index].file, ranges.index.end + 1, ranges.index.end + HEAD_MAX_BYTES);
       }
       // The span of each track that covers the warm seconds, less what the head already holds.
       const spans = headers.map((header) => {
@@ -844,7 +844,7 @@
         if (!first) return null;
         let last = first;
         while (segments[at] && segments[at].startTime < startTime + WARM_SECONDS) last = segments[at++];
-        const kept = pageRanges.prefix(header.file, first.start, last.end)?.bytes.byteLength || 0;
+        const kept = pageRanges.prefixLength(header.file, first.start, last.end);
         return first.start + kept <= last.end ? { start: first.start + kept, end: last.end, from: first.startTime, to: last.endTime } : null;
       });
       // Audio is small and needed as much as video: it goes first, video gets what is left.
@@ -1332,22 +1332,21 @@
       // the index) is used first; ranges still on their way are waited for, not asked again.
       const work = (async () => {
         await awaitPending(file, segment.start, segment.end, signal);
-        const whole = pageRanges.get(file, segment.start, segment.end);
-        if (whole) {
+        const head = pageRanges.prefixView(file, segment.start, segment.end);
+        if (!head) return fetchRange(segment, onOrderedChunk);
+        const kept = head.bytes.byteLength;
+        if (kept === segment.length) {
           // K14's short start needs the video's start in memory from the warm start, at least
           // the fast target of it. The audio, or the K2 head that happens to hold a whole
           // small segment, says nothing about whether the link keeps up afterwards.
           if (startupSegment && track.kind === "video" && warmFiles.has(file)
             && (Number(segment.endTime) || 0) - candidate.startTime >= STARTUP_BUFFER_FAST_SECONDS) candidate.warm = true;
           note("segment from memory", `${track.kind} ${Math.round(segment.length / 1024)} KiB`);
-          if (!onOrderedChunk) return { bytes: whole.bytes, byteLength: segment.length, pieceCount: 0, streamed: false, total: whole.total, hosts: [] };
+          if (!onOrderedChunk) return { bytes: head.bytes, byteLength: segment.length, pieceCount: 0, streamed: false, total: head.total, hosts: [] };
           downloadOptions.onStartupScheduled?.();
-          await onOrderedChunk(whole.bytes);
-          return { bytes: null, byteLength: segment.length, pieceCount: 0, streamed: true, total: whole.total, hosts: [] };
+          await onOrderedChunk(head.bytes);
+          return { bytes: null, byteLength: segment.length, pieceCount: 0, streamed: true, total: head.total, hosts: [] };
         }
-        const head = pageRanges.prefix(file, segment.start, segment.end);
-        if (!head) return fetchRange(segment, onOrderedChunk);
-        const kept = head.bytes.byteLength;
         note("segment head from memory", `${track.kind} ${Math.round(kept / 1024)} of ${Math.round(segment.length / 1024)} KiB`);
         const rest = { start: segment.start + kept, end: segment.end, length: segment.length - kept };
         if (onOrderedChunk) {

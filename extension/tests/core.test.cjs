@@ -261,3 +261,29 @@ test('single stream chunk returns only the requested bytes, even for an offset v
     if (chunk.buffer.byteLength === 3) assert.equal(result.bytes.buffer, chunk.buffer);
   }
 });
+
+test('resolver refreshes signatures, modes and edited host lists without caching bans', () => {
+  const rep = {baseUrl:'https://a.bilivideo.com/v.m4s?token=1', backupUrl:['https://b.bilivideo.com/v.m4s?token=1']};
+  const hosts = ['upos-sz-mirrorali.bilivideo.com'];
+  let mode = 'auto';
+  const bans = cdn.createBanList({limit:1});
+  const r = cdn.createResolver(rep, () => mode, bans, () => hosts);
+  const check = () => assert.deepEqual([...r.urls()], [...cdn.representationUrls(rep, mode, hosts)]);
+  check();
+  r.urls().pop();
+  check();
+  bans.record(rep.baseUrl, 0, new Error('timeout'));
+  assert(!r.urls().includes(rep.baseUrl));
+  bans.reset();
+  check();
+  rep.backupUrl[0] = 'https://b.bilivideo.com/v.m4s?token=2';
+  check();
+  rep.baseUrl = 'https://a.bilivideo.com/v.m4s?token=2';
+  check();
+  mode = 'custom';
+  check();
+  hosts[0] = 'upos-sz-mirrorhw.bilivideo.com';
+  check();
+  hosts.length = 0;
+  check();
+});

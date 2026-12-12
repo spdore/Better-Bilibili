@@ -25,8 +25,14 @@
       });
     }
   });
+  const cdn = window.__BILI_CDN_RESOLVER_FACTORY__;
+  const rep = {baseUrl: urls()[0], backupUrl: ['https://b.bilivideo.com/v.m4s']};
+  const routes = cdn.createResolver(rep, () => 'auto', cdn.createBanList());
+  const expected = cdn.representationUrls(rep, 'auto');
   const encoded = ai.toBase64(data);
   const operations = {
+    addresses: () => routes.urls(),
+    selection: () => routes.rangeCandidates({explore: false}),
     header,
     segment: () => read('one'),
     stitched: () => read('eight'),
@@ -54,7 +60,10 @@
         static [Symbol.hasInstance](value) { return value instanceof Native; }
       };
       try { result = await op(); } finally { window.Uint8Array = Native; }
-      if (name === 'header') {
+      if (name === 'addresses' || name === 'selection') {
+        const list = name === 'addresses' ? expected : expected.slice(0, 2);
+        if (JSON.stringify(result) !== JSON.stringify(list)) throw Error(name);
+      } else if (name === 'header') {
         if (result !== 262144) throw Error(name);
       } else {
         if (name === 'encode') result = Uint8Array.from(atob(result), c => c.charCodeAt(0));

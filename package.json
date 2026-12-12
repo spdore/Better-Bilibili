@@ -3,6 +3,7 @@
   "private": true,
   "description": "Development tooling only. The shipped extension in extension/ has no package dependencies.",
   "scripts": {
+    "verify": "bash scripts/verify.sh",
     "lint": "eslint extension/src extension/ui",
     "test": "node --test extension/tests/*.test.cjs"
   },

@@ -352,6 +352,8 @@
 
 ## 开发
 
+按 [AGENTS.md](AGENTS.md) 准备环境后，运行 `npm run verify` 完整验证。手动验收场景见[功能地图](docs/功能地图.md)。
+
 ```
 extension/          扩展本体，可以直接「加载已解压」
   src/              内容脚本与后台

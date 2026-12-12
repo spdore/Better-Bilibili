@@ -1504,7 +1504,8 @@
       if (track.filling === signal || signal.aborted || track.complete || !sessionIsCurrent(candidate) || candidate.fatal) return;
       track.filling = signal;
       try {
-        while (sessionIsCurrent(candidate) && !signal.aborted) {
+        // During a seek burst currentTime has moved but nextIndex still belongs to the old position.
+        while (!seekAgain && sessionIsCurrent(candidate) && !signal.aborted) {
           const current = Number(video.currentTime) || candidate.startTime;
           skipBuffered(track);
           if (track.nextIndex >= track.sidx.segments.length) {

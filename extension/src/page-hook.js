@@ -995,6 +995,13 @@
     }
   }
 
+  function initialPartCid(identity) {
+    if (settings.takeover === "compat" || !identity.bvid || identity.key !== bootRouteKey || playinfoRetry.route === identity.key) return 0;
+    const video = root.__INITIAL_STATE__?.videoData;
+    if (video?.bvid !== identity.bvid || Number(video.rights?.is_stein_gate) === 1) return 0;
+    return Number(video.pages?.[identity.part - 1]?.cid) || 0;
+  }
+
   // refresh: new addresses for the video that is already playing. Its CID is known by then,
   // so the video information is not asked for again, and it is not recorded as "playinfo fetched".
   async function fetchRoutePlayinfo(identity, signal, refresh = false) {
@@ -1259,7 +1266,7 @@
     }
     preconnectFor(playinfo);
     const startTime = warmStartTime(playinfo);
-    Promise.resolve(playerFactory.decodeReady?.()).then(() => {
+    return Promise.resolve(playerFactory.decodeReady?.()).then(() => {
       if (warm !== state || controller.signal.aborted) return;
       // Bilibili's player is rarely there yet: what the last takeover started at stands in.
       const remembered = rememberedStartQuality();
@@ -1276,7 +1283,7 @@
       });
       state.video = Number(plan.video?.id) || 0;
       remember("warm start", `qn ${state.video} from ${startTime.toFixed(1)}${state.prerendered ? " (prerendered)" : ""}`, "debug");
-      plan.done.then((bytes) => {
+      return plan.done.then((bytes) => {
         state.bytes = bytes;
         state.doneAt = Math.round(performance.now());
         remember("warm start done", `${Math.round(bytes / 1024)} KiB`, "debug");
@@ -2389,8 +2396,9 @@
       routeRequestController = controller;
       stats.playerState = "waiting";
       schedulePublish();
+      const cid = initialPartCid(identity);
       try {
-        playinfo = await fetchRoutePlayinfo(identity, controller.signal);
+        playinfo = await fetchRoutePlayinfo(cid ? { ...identity, cid } : identity, controller.signal);
         playinfoRetry = { route: "", at: 0, count: 0 };
       } catch (error) {
         if (error?.name !== "AbortError" && generation === routeGeneration && routeIdentity()?.key === route) {
@@ -2417,7 +2425,20 @@
         if (startingRoute === route) startingRoute = "";
         if (routeRequestController === controller) routeRequestController = null;
       }
-      if (generation !== routeGeneration || routeIdentity()?.key !== route) return;
+      if (generation !== routeGeneration || routeIdentity()?.key !== route || !settings.enabled) return;
+      // On a page with the part list but no embedded DASH manifest our playlist can
+      // arrive before Bilibili sets its first source. Prepare the media in parallel.
+      // Bilibili's own playlist (usePlayinfo) or the completed warm start can attach it.
+      const video = container.querySelector("video");
+      if (cid && !video?.src && !video?.currentSrc && !video?.srcObject) {
+        const preparing = warmPlayinfo(playinfo);
+        if (preparing) {
+          preparing.then(() => {
+            if (generation === routeGeneration && settings.enabled && !player && routeIdentity()?.key === route) startPlayer();
+          });
+          return;
+        }
+      }
     }
     preconnectFor(playinfo);
     const unsupported = identity.epId ? unsupportedEpisode(playinfo) : "";

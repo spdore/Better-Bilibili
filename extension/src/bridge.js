@@ -1,11 +1,25 @@
 (function installBridge() {
   "use strict";
 
-  chrome.runtime.onMessage?.addListener((message, sender, reply) => {
-    if (message?.type !== 'flow-work-pause' || sender.id !== chrome.runtime.id) return;
+  function pauseMedia() {
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
     for (const media of document.querySelectorAll('video,audio')) media.pause();
-    if (window === window.top) reply(true);
+  }
+  let lastKey = -Infinity, lastCommand = -Infinity;
+  globalThis.__BTR_SHOW_WORK__ = (command = false) => {
+    const now = performance.now();
+    if (now - (command ? lastKey : lastCommand) < 400) return false;
+    if (command) lastCommand = now;
+    else lastKey = now;
+    pauseMedia();
+    if (command && !matchMedia('(display-mode: standalone)').matches && !globalThis.__BTR_WORK__?.open) return true;
+    import(chrome.runtime.getURL('src/work-overlay.js')).then(() => globalThis.__BTR_WORK__());
+    return false;
+  };
+  chrome.runtime.onMessage?.addListener((message, sender, reply) => {
+    if (message?.type !== 'flow-work-pause' || sender.id !== chrome.runtime.id) return;
+    if (window === window.top) reply(globalThis.__BTR_SHOW_WORK__(true));
+    else pauseMedia();
   });
 
   const CHANNEL = "__BILI_RANGE_ACCELERATOR_V1__";
@@ -75,12 +89,7 @@
     window.postMessage({ channel: CHANNEL, type: "settings", payload: latestSettings }, "*");
   }
 
-  // Contract C1: the four switches the playback kernel needs before its first network request
-  // (page-hook.js reads them at document_start, before this script's settings message can
-  // arrive): localStorage["BTR.kernel"] = {enabled, takeover, mode, customHosts, rev}. The page's
-  // own scripts can read localStorage on this origin, so only these go there: switches and
-  // mirror host names, nothing about the viewer. Written only when they change; rev counts the
-  // changes. The page's setItem may be patched (native-mse-player.js), so a throw is ignored.
+  // C1: only the kernel's early switches and hosts go into page-readable storage. A revision marks each change.
   const KERNEL_MIRROR_KEY = "BTR.kernel";
   function mirrorKernelSettings() {
     const mirror = {

@@ -40,14 +40,16 @@ event.addListener = fn => { self.runCommand = fn; register(fn); };
     toggle()
     assert len(ctx.pages) == before
     page.goto('https://www.bilibili.com/video/BV1xx411c7mD')
-    page.evaluate("""async () => {
-      const video = document.querySelector('video');
-      const canvas = document.createElement('canvas');
-      video.srcObject = canvas.captureStream();
-      canvas.getContext('2d').fillRect(0,0,10,10);
-      await video.play();
-    }""")
-    assert not page.locator('video').evaluate('v=>v.paused')
+    def play():
+        page.evaluate("""async () => {
+          const video = document.querySelector('video');
+          const canvas = document.createElement('canvas');
+          video.srcObject = canvas.captureStream();
+          canvas.getContext('2d').fillRect(0,0,10,10);
+          await video.play();
+        }""")
+        assert not page.locator('video').evaluate('v=>v.paused')
+    play()
     with ctx.expect_page(timeout=5000) as opened:
         toggle()
     work = opened.value
@@ -62,5 +64,18 @@ event.addListener = fn => { self.runCommand = fn; register(fn); };
     with work.expect_event('close',timeout=5000):
         toggle()
     assert page.evaluate('document.visibilityState === "visible" && document.querySelector("video").paused')
-    print('PASS boss command: bindings, site scope, pause, sheet, filter, edit, return')
+    page.reload()
+    play()
+    page.keyboard.press('Alt+b')
+    toggle()
+    sheet = page.frame_locator('dialog iframe')
+    expect(sheet.locator('#count')).to_have_text('12 项任务', timeout=3000)
+    assert page.locator('video').evaluate('v=>v.paused')
+    assert len(ctx.pages) == before
+    if shots:
+        page.screenshot(path=shots+'/standalone.png')
+    sheet.locator('tbody td').first.click()
+    page.keyboard.press('Alt+b')
+    expect(page.locator('dialog iframe')).to_have_count(0)
+    print('PASS boss command: bindings, site scope, pause, sheet, filter, edit, return, keyboard overlay')
     ctx.close()

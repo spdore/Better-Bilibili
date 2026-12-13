@@ -14,9 +14,9 @@
       const returning = await chrome.runtime.sendMessage({type: 'flow-work-return', tabId: tab.id}).catch(() => false);
       if (returning) return;
       const ready = await chrome.tabs.sendMessage(tab.id, {type: 'flow-work-pause'}).catch(() => false);
-      if (ready) await chrome.tabs.create({
+      if (ready === true) await chrome.tabs.create({
         windowId: tab.windowId, openerTabId: tab.id, index: tab.index + 1,
-        url: chrome.runtime.getURL('ui/work.html')
+        url: 'ui/work.html'
       });
       return;
     }
@@ -31,7 +31,10 @@
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || message?.type !== 'flow-shortcut') return false;
     chrome.commands.getAll()
-      .then(all => sendResponse({shortcut: all.find(c => c.name === COMMAND)?.shortcut || ''}), () => sendResponse({}));
+      .then(all => sendResponse({
+        shortcut: all.find(c => c.name === COMMAND)?.shortcut || '',
+        boss: all.find(c => c.name === 'toggle-boss-mode')?.shortcut
+      }), () => sendResponse({}));
     return true;
   });
 })();

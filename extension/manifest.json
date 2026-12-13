@@ -696,6 +696,8 @@
     {
       "resources": [
         "src/quick-panel-body.js",
+        "src/work-overlay.js",
+        "ui/work.html",
         "src/slate-palette-core.js",
         "src/slate-palette.js",
         "src/slate-material.js"

@@ -57,7 +57,7 @@ const LAZY = new Set(['__BTR_AI__', '__BTR_AI_FEED__', '__BTR_QUICK__', '__BTR_S
 // stats-panel.js (__BILI_STATS_PANEL__ / __BTR_STATS_READER__).
 for (const g of ['__BTR_NOTIFICATION_VIEW__', '__BTR_NOTICES_READY__', '__BILI_STATS_PANEL__', '__BTR_STATS_READER__']) LAZY.add(g);
 // ui-kit.js (document_start) asks need.js for AI 模式 only when the capsule's AI button is hovered, focused or pressed.
-const LAZY_IN = {'src/ui-kit.js': ['__BTR_NEED__', '__BTR_AI_MODE__'], 'src/page-hook.js': ['__BTR_BILIBILI_SITE__'], 'src/slate-watch.js': ['__BTR_AI_CORE__'], 'src/watch-layout.js': ['__BTR_AI_CORE__']};
+const LAZY_IN = {'src/bridge.js': ['__BTR_WORK__'], 'src/ui-kit.js': ['__BTR_NEED__', '__BTR_AI_MODE__'], 'src/page-hook.js': ['__BTR_BILIBILI_SITE__'], 'src/slate-watch.js': ['__BTR_AI_CORE__'], 'src/watch-layout.js': ['__BTR_AI_CORE__']};
 
 test('every page kind runs each file at most once per world, and every listing runs', () => {
   for (const [kind, url] of Object.entries(URLS)) {
@@ -161,7 +161,9 @@ test('lazily loaded bundles: web-accessible with dynamic URLs only, where they a
     assert.match(read(f), /data-btr-surface/);
     files.add(f);
   }
-  assert.deepEqual([...new Set(war.flatMap(w => w.resources))].sort(), [...files].sort(), 'exactly the scripts and scoped styles loaded on demand');
+  assert.deepEqual(where('ui/work.html'), ['https://*.bilibili.com/*']);
+  assert.ok(fs.existsSync(path.join(EXT, 'ui/work.html')));
+  assert.deepEqual([...new Set(war.flatMap(w => w.resources).filter(f => f !== 'ui/work.html'))].sort(), [...files].sort(), 'exactly the scripts and scoped styles loaded on demand');
   for (const f of files) {
     assert.ok(fs.existsSync(path.join(EXT, f)), f);
     if (f.endsWith('.css')) continue;

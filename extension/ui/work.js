@@ -1,6 +1,16 @@
 'use strict';
 
-chrome.tabs.getCurrent().then(tab => {
+if (window !== top) {
+  let binding;
+  chrome.commands.getAll().then(all => { binding = all.find(c => c.name === 'toggle-boss-mode')?.shortcut; });
+  addEventListener('keydown', e => {
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyB' &&
+        (!binding || /^(alt\+|option\+|⌥)b$/i.test(binding.replace(/\s/g, '')))) {
+      e.preventDefault();
+      if (!e.repeat) parent.postMessage('flow-work-close', '*');
+    }
+  });
+} else chrome.tabs.getCurrent().then(tab => {
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message.type !== 'flow-work-return' || message.tabId !== tab.id) return;
     reply(true);

@@ -1,6 +1,13 @@
 (function installBridge() {
   "use strict";
 
+  chrome.runtime.onMessage?.addListener((message, sender, reply) => {
+    if (message?.type !== 'flow-work-pause' || sender.id !== chrome.runtime.id) return;
+    if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+    for (const media of document.querySelectorAll('video,audio')) media.pause();
+    if (window === window.top) reply(true);
+  });
+
   const CHANNEL = "__BILI_RANGE_ACCELERATOR_V1__";
   // The notice log (notification-view.js) need not run before this file: it is looked up when used, what comes before
   // it is held (a few entries), and when it arrives it calls __BTR_NOTICES_READY__ for the settings and the backlog.

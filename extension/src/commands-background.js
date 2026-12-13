@@ -10,6 +10,16 @@
   if (typeof chrome === 'undefined' || !chrome.commands?.onCommand) return;
 
   chrome.commands.onCommand.addListener(async (command, tab) => {
+    if (command === 'toggle-boss-mode' && tab?.id != null) {
+      const returning = await chrome.runtime.sendMessage({type: 'flow-work-return', tabId: tab.id}).catch(() => false);
+      if (returning) return;
+      const ready = await chrome.tabs.sendMessage(tab.id, {type: 'flow-work-pause'}).catch(() => false);
+      if (ready) await chrome.tabs.create({
+        windowId: tab.windowId, openerTabId: tab.id, index: tab.index + 1,
+        url: chrome.runtime.getURL('ui/work.html')
+      });
+      return;
+    }
     if (command !== COMMAND) return;
     try {
       const target = tab?.id != null ? tab : (await chrome.tabs.query({active: true, lastFocusedWindow: true}))[0];

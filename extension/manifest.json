@@ -17,6 +17,10 @@
     "service_worker": "src/service-worker.js"
   },
   "commands": {
+    "toggle-boss-mode": {
+      "suggested_key": {"default": "Alt+B"},
+      "description": "老板模式：在 B 站和项目进度表之间切换"
+    },
     "toggle-quick-panel": {
       "suggested_key": {
         "default": "Alt+T"

@@ -16,7 +16,6 @@
     'ai-feed': Object.freeze(['src/ai-core.js', 'src/ai-client.js', 'src/ai-feed.js']),
     // The quick panel's tabs and controls (every page with the quick panel): quick-panel.js asks for it when its entry
     // is hovered or focused, or when the panel opens.
-    'work': Object.freeze(['src/work-overlay.js']),
     'quick-body': Object.freeze(['src/quick-panel-body.js']),
     // AI 模式 (the capsule's AI button, ui-kit.js): asked for when the button is hovered, focused or pressed.
     'ai-mode': Object.freeze(['src/ai-mode.js']),

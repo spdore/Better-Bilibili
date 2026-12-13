@@ -534,16 +534,13 @@ addEventListener('keydown',e=>{if(e.key!=='/'||e.isComposing||e.ctrlKey||e.metaK
 
 /* ---------- 快捷键: shown as bound in the browser; changed on the browser's own shortcuts page ---------- */
 async function showHotkey(){
- let all;
- try{all=await chrome.commands?.getAll?.();}catch(_){}
- for(const [id,name,fallback] of [['hotkey','toggle-quick-panel','Alt+T'],['bossHotkey','toggle-boss-mode','Alt+B']]){
- const keys=all?.find(c=>c.name===name)?.shortcut??fallback;
- const box=$(id);
+ let keys='Alt+T';
+ try{const all=await chrome.commands?.getAll?.();const c=all?.find(c=>c.name==='toggle-quick-panel');if(c)keys=c.shortcut||'';}catch(_){}
+ const box=$('hotkey');// 'Alt+T' on Windows / Linux, '⌥T' on macOS: one key cap per key either way.
  const caps=keys.includes('+')?keys.split('+'):keys.match(/[⌃⌥⇧⌘]|[^⌃⌥⇧⌘]+/g)||[];
  box.replaceChildren(...(caps.length?caps.map(k=>el('kbd',null,k.trim())):[el('span','muted','未设置')]));
- }
 }
-$('bossEdit').onclick=$('hotkeyEdit').onclick=async()=>{
+$('hotkeyEdit').onclick=async()=>{
  try{await chrome.tabs.create({url:'chrome://extensions/shortcuts'});}
  catch(_){status('打不开快捷键页面：请在地址栏输入 chrome://extensions/shortcuts（Edge 是 edge://extensions/shortcuts）。','error');}
 };

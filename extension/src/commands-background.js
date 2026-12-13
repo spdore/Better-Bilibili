@@ -10,16 +10,6 @@
   if (typeof chrome === 'undefined' || !chrome.commands?.onCommand) return;
 
   chrome.commands.onCommand.addListener(async (command, tab) => {
-    if (command === 'toggle-boss-mode' && tab?.id != null) {
-      const returning = await chrome.runtime.sendMessage({type: 'flow-work-return', tabId: tab.id}).catch(() => false);
-      if (returning) return;
-      const ready = await chrome.tabs.sendMessage(tab.id, {type: 'flow-work-pause'}).catch(() => false);
-      if (ready === true) await chrome.tabs.create({
-        windowId: tab.windowId, openerTabId: tab.id, index: tab.index + 1,
-        url: 'ui/work.html'
-      });
-      return;
-    }
     if (command !== COMMAND) return;
     try {
       const target = tab?.id != null ? tab : (await chrome.tabs.query({active: true, lastFocusedWindow: true}))[0];
@@ -31,10 +21,7 @@
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || message?.type !== 'flow-shortcut') return false;
     chrome.commands.getAll()
-      .then(all => sendResponse({
-        shortcut: all.find(c => c.name === COMMAND)?.shortcut || '',
-        boss: all.find(c => c.name === 'toggle-boss-mode')?.shortcut
-      }), () => sendResponse({}));
+      .then(all => sendResponse({shortcut: all.find(c => c.name === COMMAND)?.shortcut || ''}), () => sendResponse({}));
     return true;
   });
 })();

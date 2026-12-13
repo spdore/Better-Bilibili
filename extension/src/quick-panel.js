@@ -1,6 +1,17 @@
-/* Quick panel entry, placement and shortcuts. Tabs load through need('src/quick-panel-body.js'). */
+/* BiliThrottle quick panel — isolated world, top frame of every B 站 page.
+ * The switches people reach for: 额度 (watch limits) · 首页 · 净化 · 播放 (空降助手, scenes, autoplay and speed, AI 助手,
+ * comments, the clean link) · 加速. Settings go to chrome.storage.sync; watch limits through the service worker, so
+ * the self-discipline lock can hold back changes that loosen them.
+ * Entry: on the 场记 homepage and video page, the capsule's trailing slot (ui-kit capsuleSlot, kept current here)
+ * with the quota ring and 「第 N 批 ↑」, the panel hanging under the capsule as a T3 sheet; everywhere else a 44px ink
+ * disc of T1 glass at the right edge (K8). Alt+T and the toolbar popup open it anywhere.
+ * This file is the shell (entry, placement, shortcut, settings, usage); the tabs are quick-panel-body.js, loaded
+ * through need() when the entry is hovered or focused, or the panel opens.
+ */
 (function () {
   'use strict';
+  /** Pure placement and ring rules, published before the cores are looked for, so tests/quick-panel.test.cjs loads
+   * them on their own. */
   const PLACE = {
     /** The quota ring for the 5-hour window, or null when there is none to show (quota off, no limit). `low` is the
      * last 10%, the one place the ring turns pink. */
@@ -430,13 +441,12 @@ button:focus-visible{outline:2px solid var(--fill);outline-offset:2px}
   // fallback for when the browser did not bind the key (another extension had it first), and steps aside
   // once the command is bound to a different key. One press must toggle once, whichever path sees it.
   const seenKeys = new WeakSet();
-  let bossKey;
   let boundKey = null; // What the browser reports for the command: 'Alt+T', another key, '' (unbound) or null (unknown).
   // Chrome reports the binding as 'Alt+T' on Windows / Linux and as '⌥T' on macOS.
   const pageKey = () => !boundKey || /^(?:alt\+|option\+|⌥)t$/i.test(boundKey.replace(/\s/g, ''));
   const keyName = () => boundKey || 'Alt+T';
   async function readBoundKey() {
-    try { const r = await chrome.runtime.sendMessage({type: 'flow-shortcut'}); bossKey = r?.boss; if (typeof r?.shortcut === 'string' && r.shortcut !== boundKey) { boundKey = r.shortcut; renderEntry(); } } catch (_) {}
+    try { const r = await chrome.runtime.sendMessage({type: 'flow-shortcut'}); if (typeof r?.shortcut === 'string' && r.shortcut !== boundKey) { boundKey = r.shortcut; renderEntry(); } } catch (_) {}
   }
   const lastToggle = {key: -1e9, command: -1e9};
   function hotkey(source) {
@@ -446,13 +456,6 @@ button:focus-visible{outline:2px solid var(--fill);outline-offset:2px}
     toggle();
   }
   function onKey(e) {
-    if (e.code === 'KeyB' && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey &&
-        (!bossKey || /^(alt\+|option\+|⌥)b$/i.test(bossKey.replace(/\s/g, '')))) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (!e.repeat) globalThis.__BTR_SHOW_WORK__();
-      return;
-    }
     if (seenKeys.has(e)) return; seenKeys.add(e);
     if (pageKey() && e.altKey && !e.ctrlKey && !e.metaKey && (e.key === 't' || e.key === 'T' || e.code === 'KeyT')) {
       const inPanel = host && e.composedPath().includes(host);
